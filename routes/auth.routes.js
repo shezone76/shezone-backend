@@ -8,7 +8,7 @@ const authLimiter = require("../middleware/authLimiter");
 
 router.post("/register", authLimiter, AuthController.Register);
 router.post("/login", authLimiter, AuthController.Login);
-router.post("/logout", AuthController.Logout);
+router.post("/logout",authMiddleware,isAdmin, AuthController.Logout);
 router.get("/me", authMiddleware, isAdmin, AuthController.GetMe);
 
 module.exports = router;
