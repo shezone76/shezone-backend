@@ -5,7 +5,7 @@ const fs = require("fs/promises");
 class ProductController {
   async Create(req, res) {
     try {
-      const { name, price, description, Category, discountPercentage,stock } =
+      const { name, price, description, Category, discountPercentage, stock } =
         req.body;
 
       const files = req.files || [];

@@ -1,4 +1,5 @@
 const Category = require("../models/category.model");
+const cache = require("../config/cache");
 
 class CategoryController {
   async CreateCategory(req, res) {
@@ -9,6 +10,7 @@ class CategoryController {
       }
       const category = new Category({ name });
       await category.save();
+      cache.del("categories:all");
       return res
         .status(201)
         .json({ message: "Category created successfully", category });
@@ -17,21 +19,37 @@ class CategoryController {
       return res.status(500).json({ message: "Internal server error" });
     }
   }
+
   async GetAllCategories(req, res) {
     try {
-      const Categories = await Category.find();
-      if (!Categories || Categories.length === 0) {
-        return res.status(404).json({ message: "No categories found" });
+      const cachedCategories = cache.get("categories:all");
+      if (cachedCategories) {
+        return res.status(200).json({
+          message: "Categories retrieved successfully",
+          categories: cachedCategories,
+          cached: true,
+        });
       }
+      const categories = await Category.find().lean();
+      if (categories.length === 0) {
+        return res.status(404).json({
+          message: "No categories found",
+        });
+      }
+      cache.set("categories:all", categories);
       return res.status(200).json({
         message: "Categories retrieved successfully",
-        categories: Categories,
+        categories,
+        cached: false,
       });
     } catch (err) {
       console.error(err.message);
-      return res.status(500).json({ message: "Internal server error" });
+      return res.status(500).json({
+        message: "Internal server error",
+      });
     }
   }
+
   async GetCategoryById(req, res) {
     try {
       const { id } = req.params;

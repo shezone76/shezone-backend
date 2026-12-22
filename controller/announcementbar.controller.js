@@ -1,7 +1,7 @@
 const announcementBarSchema = require("../models/announcementbar.model");
+const cache = require("../config/cache");
 
 class AnnouncementBarController {
-
   async CreateAnnouncementBar(req, res) {
     try {
       const { text, link } = req.body;
@@ -10,9 +10,10 @@ class AnnouncementBarController {
       }
       const announcementBar = await announcementBarSchema.create({
         text,
-        link:link || "/shop",
+        link: link || "/shop",
       });
       await announcementBar.save();
+      cache.del("announcementbar:all");
       if (!announcementBar) {
         return res
           .status(400)
@@ -30,15 +31,28 @@ class AnnouncementBarController {
 
   async GetAnnouncementBar(req, res) {
     try {
-      const AnnouncementBar = await announcementBarSchema.find();
+      const cachedData = cache.get("announcementbar:all");
 
-      if (!AnnouncementBar) {
-        return res.status(404).json({ message: "Announcement bar not found" });
+      if (cachedData) {
+        return res.status(200).json({
+          announcementBar: cachedData,
+          cached: true,
+        });
       }
-      return res.status(200).json({ announcementBar: AnnouncementBar });
+
+      const announcementBar = await announcementBarSchema.find().lean();
+
+      cache.set("announcementbar:all", announcementBar);
+
+      return res.status(200).json({
+        announcementBar,
+        cached: false,
+      });
     } catch (err) {
       console.error(err.message);
-      return res.status(500).json({ message: "Internal server error" });
+      return res.status(500).json({
+        message: "Internal server error",
+      });
     }
   }
 
@@ -72,6 +86,7 @@ class AnnouncementBarController {
           message: "Announcement bar not found",
         });
       }
+      cache.del("announcementbar:all");
       return res
         .status(200)
         .json({ success: true, announcementBar: updatedAnnouncementBar });
@@ -92,19 +107,16 @@ class AnnouncementBarController {
       const deletedAnnouncementBar =
         await announcementBarSchema.findByIdAndDelete(id);
       if (!deletedAnnouncementBar) {
-        return res
-          .status(400)
-          .json({
-            success: false,
-            message: "failed to delete Announcement bar",
-          });
-      }
-      return res
-        .status(200)
-        .json({
-          success: true,
-          message: "Announcement bar deleted successfully",
+        return res.status(400).json({
+          success: false,
+          message: "failed to delete Announcement bar",
         });
+      }
+      cache.del("announcementbar:all");
+      return res.status(200).json({
+        success: true,
+        message: "Announcement bar deleted successfully",
+      });
     } catch (err) {
       console.error(err.message);
       return res.status(500).json({ message: "Internal server error" });

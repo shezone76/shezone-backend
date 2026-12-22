@@ -1,6 +1,7 @@
 const Banner = require("../models/banners.model");
 const sharp = require("sharp");
 const fs = require("fs/promises");
+const cache = require("../config/cache");
 
 const removeImage = async (image) => {
   if (!image) return;
@@ -15,9 +16,7 @@ const removeImage = async (image) => {
 };
 
 const removeImages = async (images = []) => {
-  await Promise.all(
-    images.filter(Boolean).map(removeImage)
-  );
+  await Promise.all(images.filter(Boolean).map(removeImage));
 };
 
 const validateImage = async (file) => {
@@ -32,9 +31,7 @@ const validateImage = async (file) => {
   const allowedFormats = ["jpeg", "png", "webp"];
 
   if (!allowedFormats.includes(metadata.format)) {
-    throw new Error(
-      `${file.originalname} must be JPG, PNG, or WEBP`
-    );
+    throw new Error(`${file.originalname} must be JPG, PNG, or WEBP`);
   }
 
   if (
@@ -43,9 +40,7 @@ const validateImage = async (file) => {
     metadata.width < 100 ||
     metadata.height < 100
   ) {
-    throw new Error(
-      `${file.originalname} must be at least 100x100 pixels`
-    );
+    throw new Error(`${file.originalname} must be at least 100x100 pixels`);
   }
 
   await sharp(file.path, {
@@ -56,15 +51,11 @@ const validateImage = async (file) => {
 };
 
 class BannerController {
-
   async Create(req, res) {
     const desktopImage = req.files?.desktopImage?.[0];
     const mobileImage = req.files?.mobileImage?.[0];
 
-    const uploadedImages = [
-      desktopImage?.path,
-      mobileImage?.path,
-    ];
+    const uploadedImages = [desktopImage?.path, mobileImage?.path];
 
     try {
       if (!desktopImage || !mobileImage) {
@@ -87,40 +78,55 @@ class BannerController {
         link: link || "/shop",
         alt: alt || "Fashion Collection",
       });
+      cache.del("banners:all");
 
       return res.status(201).json({
         success: true,
         message: "Banner created successfully",
         banner,
       });
-
     } catch (error) {
       await removeImages(uploadedImages);
 
       console.error("Create banner error:", error);
 
-      return res.status(
-        error.name === "ValidationError" ||
-        error.message.includes("exceeds") ||
-        error.message.includes("WEBP") ||
-        error.message.includes("pixels")
-          ? 400
-          : 500
-      ).json({
-        success: false,
-        message: error.message,
-      });
+      return res
+        .status(
+          error.name === "ValidationError" ||
+            error.message.includes("exceeds") ||
+            error.message.includes("WEBP") ||
+            error.message.includes("pixels")
+            ? 400
+            : 500,
+        )
+        .json({
+          success: false,
+          message: error.message,
+        });
     }
   }
+
   async GetAll(req, res) {
     try {
-      const banners = await Banner.find().sort({ createdAt: -1 });
+      const cachedBanners = cache.get("banners:all");
+
+      if (cachedBanners) {
+        return res.status(200).json({
+          success: true,
+          banners: cachedBanners,
+          cached: true,
+        });
+      }
+
+      const banners = await Banner.find().sort({ createdAt: -1 }).lean();
+
+      cache.set("banners:all", banners);
 
       return res.status(200).json({
         success: true,
         banners,
+        cached: false,
       });
-
     } catch (error) {
       console.error("Get banners error:", error);
 
@@ -148,7 +154,6 @@ class BannerController {
         success: true,
         banner,
       });
-
     } catch (error) {
       console.error("Get banner error:", error);
 
@@ -163,10 +168,7 @@ class BannerController {
     const desktopImage = req.files?.desktopImage?.[0];
     const mobileImage = req.files?.mobileImage?.[0];
 
-    const uploadedImages = [
-      desktopImage?.path,
-      mobileImage?.path,
-    ];
+    const uploadedImages = [desktopImage?.path, mobileImage?.path];
 
     try {
       const { id } = req.params;
@@ -209,6 +211,7 @@ class BannerController {
       }
 
       await banner.save();
+      cache.del(["banners:all", `banner:${id}`]);
 
       await removeImages(oldImages);
 
@@ -217,23 +220,24 @@ class BannerController {
         message: "Banner updated successfully",
         banner,
       });
-
     } catch (error) {
       await removeImages(uploadedImages);
 
       console.error("Update banner error:", error);
 
-      return res.status(
-        error.name === "ValidationError" ||
-        error.message.includes("exceeds") ||
-        error.message.includes("WEBP") ||
-        error.message.includes("pixels")
-          ? 400
-          : 500
-      ).json({
-        success: false,
-        message: error.message,
-      });
+      return res
+        .status(
+          error.name === "ValidationError" ||
+            error.message.includes("exceeds") ||
+            error.message.includes("WEBP") ||
+            error.message.includes("pixels")
+            ? 400
+            : 500,
+        )
+        .json({
+          success: false,
+          message: error.message,
+        });
     }
   }
 
@@ -251,17 +255,14 @@ class BannerController {
       }
 
       await Banner.findByIdAndDelete(id);
+      cache.del(["banners:all", `banner:${id}`]);
 
-      await removeImages([
-        banner.desktopImage,
-        banner.mobileImage,
-      ]);
+      await removeImages([banner.desktopImage, banner.mobileImage]);
 
       return res.status(200).json({
         success: true,
         message: "Banner deleted successfully",
       });
-
     } catch (error) {
       console.error("Delete banner error:", error);
 
