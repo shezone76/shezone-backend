@@ -42,6 +42,4 @@ const bannerSchema = new mongoose.Schema(
   }
 );
 
-bannerSchema.index({ createdAt: -1 });
-
 module.exports = mongoose.model("Banner", bannerSchema);

@@ -1,7 +1,8 @@
-const BASE_URL = "https://shezone-backend-production-64189874.up.railway.app";
 
-const CONCURRENT_USERS = 150;
-const TEST_DURATION_SECONDS = 30;
+const BASE_URL = "http://localhost:8080";
+
+const CONCURRENT_USERS = 500;
+const TEST_DURATION_SECONDS = 240;
 
 const API_ENDPOINTS = [
   { name: "Products", path: "/api/v1/product/get" },
