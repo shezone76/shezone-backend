@@ -1,5 +1,11 @@
 const Category = require("../models/category.model");
 const cache = require("../config/cache");
+const { sendCachedJson } = require("../utils/httpCache");
+
+const CATEGORIES_CACHE_KEY = "categories:all";
+const CATEGORIES_TTL_SECONDS = 600;
+const CATEGORIES_CACHE_CONTROL =
+  "public, max-age=120, s-maxage=600, stale-while-revalidate=900";
 
 class CategoryController {
   async CreateCategory(req, res) {
@@ -22,26 +28,36 @@ class CategoryController {
 
   async GetAllCategories(req, res) {
     try {
-      const cachedCategories = cache.get("categories:all");
+      const cachedCategories = cache.get(CATEGORIES_CACHE_KEY);
       if (cachedCategories) {
-        return res.status(200).json({
-          message: "Categories retrieved successfully",
-          categories: cachedCategories,
-          cached: true,
-        });
+        return sendCachedJson(
+          req,
+          res,
+          {
+            message: "Categories retrieved successfully",
+            categories: cachedCategories,
+            cached: true,
+          },
+          { cacheControl: CATEGORIES_CACHE_CONTROL },
+        );
       }
-      const categories = await Category.find().lean();
+      const categories = await Category.find().select("name").lean();
       if (categories.length === 0) {
         return res.status(404).json({
           message: "No categories found",
         });
       }
-      cache.set("categories:all", categories);
-      return res.status(200).json({
-        message: "Categories retrieved successfully",
-        categories,
-        cached: false,
-      });
+      cache.set(CATEGORIES_CACHE_KEY, categories, CATEGORIES_TTL_SECONDS);
+      return sendCachedJson(
+        req,
+        res,
+        {
+          message: "Categories retrieved successfully",
+          categories,
+          cached: false,
+        },
+        { cacheControl: CATEGORIES_CACHE_CONTROL },
+      );
     } catch (err) {
       console.error(err.message);
       return res.status(500).json({

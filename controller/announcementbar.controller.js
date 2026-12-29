@@ -1,5 +1,11 @@
 const announcementBarSchema = require("../models/announcementbar.model");
 const cache = require("../config/cache");
+const { sendCachedJson } = require("../utils/httpCache");
+
+const ANNOUNCEMENT_CACHE_KEY = "announcementbar:all";
+const ANNOUNCEMENT_TTL_SECONDS = 300;
+const ANNOUNCEMENT_CACHE_CONTROL =
+  "public, max-age=60, s-maxage=300, stale-while-revalidate=600";
 
 class AnnouncementBarController {
   async CreateAnnouncementBar(req, res) {
@@ -31,23 +37,41 @@ class AnnouncementBarController {
 
   async GetAnnouncementBar(req, res) {
     try {
-      const cachedData = cache.get("announcementbar:all");
+      const cachedData = cache.get(ANNOUNCEMENT_CACHE_KEY);
 
       if (cachedData) {
-        return res.status(200).json({
-          announcementBar: cachedData,
-          cached: true,
-        });
+        return sendCachedJson(
+          req,
+          res,
+          {
+            announcementBar: cachedData,
+            cached: true,
+          },
+          { cacheControl: ANNOUNCEMENT_CACHE_CONTROL },
+        );
       }
 
-      const announcementBar = await announcementBarSchema.find().lean();
+      const announcementBar = await announcementBarSchema
+        .find()
+        .select("text link")
+        .limit(10)
+        .lean();
 
-      cache.set("announcementbar:all", announcementBar);
-
-      return res.status(200).json({
+      cache.set(
+        ANNOUNCEMENT_CACHE_KEY,
         announcementBar,
-        cached: false,
-      });
+        ANNOUNCEMENT_TTL_SECONDS,
+      );
+
+      return sendCachedJson(
+        req,
+        res,
+        {
+          announcementBar,
+          cached: false,
+        },
+        { cacheControl: ANNOUNCEMENT_CACHE_CONTROL },
+      );
     } catch (err) {
       console.error(err.message);
       return res.status(500).json({

@@ -2,11 +2,18 @@
 const Product = require("../models/products.model");
 const mongoose = require("mongoose");
 const sharp = require("sharp");
+const cache = require("../config/cache");
+const { invalidateByPrefix } = require("../config/cache");
+const { sendCachedJson } = require("../utils/httpCache");
 
 const ALLOWED_SIZES = ["S", "M", "L", "XL"];
 const MAX_IMAGES = 6;
 const MAX_IMAGE_SIZE = 1 * 1024 * 1024;
 const MAX_LIMIT = 50;
+const PRODUCTS_CACHE_PREFIX = "products:list:";
+const PRODUCTS_TTL_SECONDS = 120;
+const PRODUCTS_CACHE_CONTROL =
+  "public, max-age=30, s-maxage=120, stale-while-revalidate=300";
 
 // Prevent special regex characters from being interpreted as regex operators
 const escapeRegex = (value) =>
@@ -166,6 +173,7 @@ class ProductController {
       });
 
       await product.populate("Category");
+      invalidateByPrefix(PRODUCTS_CACHE_PREFIX);
 
       return res.status(201).json({
         success: true,
@@ -240,6 +248,17 @@ class ProductController {
         };
       }
 
+      const cacheKey = `${PRODUCTS_CACHE_PREFIX}p=${page}:l=${limit}:c=${Category || "all"}:s=${(search || "").trim().toLowerCase().slice(0, 100)}`;
+      const cachedResult = cache.get(cacheKey);
+      if (cachedResult) {
+        return sendCachedJson(
+          req,
+          res,
+          { ...cachedResult, cached: true },
+          { cacheControl: PRODUCTS_CACHE_CONTROL },
+        );
+      }
+
       const skip = (page - 1) * limit;
 
       // Execute both queries in parallel
@@ -247,14 +266,17 @@ class ProductController {
         Product.countDocuments(filter),
 
         Product.find(filter)
-          .populate("Category")
+          .select(
+            "name price description sizes images Category discountPercentage stock createdAt",
+          )
+          .populate("Category", "name")
           .sort({ createdAt: -1 })
           .skip(skip)
           .limit(limit)
           .lean(),
       ]);
 
-      return res.status(200).json({
+      const payload = {
         success: true,
         message: "Products fetched successfully",
         products,
@@ -262,7 +284,16 @@ class ProductController {
         currentPage: page,
         totalPages: Math.ceil(total / limit),
         hasMore: page * limit < total,
-      });
+      };
+
+      cache.set(cacheKey, payload, PRODUCTS_TTL_SECONDS);
+
+      return sendCachedJson(
+        req,
+        res,
+        { ...payload, cached: false },
+        { cacheControl: PRODUCTS_CACHE_CONTROL },
+      );
     } catch (error) {
       console.error("GetAll products error:", error);
 
@@ -285,8 +316,22 @@ class ProductController {
         });
       }
 
+      const cacheKey = `product:${id}`;
+      const cachedProduct = cache.get(cacheKey);
+      if (cachedProduct) {
+        return sendCachedJson(
+          req,
+          res,
+          { success: true, product: cachedProduct, cached: true },
+          { cacheControl: PRODUCTS_CACHE_CONTROL },
+        );
+      }
+
       const product = await Product.findById(id)
-        .populate("Category")
+        .select(
+          "name price description sizes images Category discountPercentage stock createdAt",
+        )
+        .populate("Category", "name")
         .lean();
 
       if (!product) {
@@ -296,10 +341,14 @@ class ProductController {
         });
       }
 
-      return res.status(200).json({
-        success: true,
-        product,
-      });
+      cache.set(cacheKey, product, PRODUCTS_TTL_SECONDS);
+
+      return sendCachedJson(
+        req,
+        res,
+        { success: true, product, cached: false },
+        { cacheControl: PRODUCTS_CACHE_CONTROL },
+      );
     } catch (error) {
       console.error("GetById error:", error);
 
@@ -427,6 +476,9 @@ class ProductController {
         });
       }
 
+      invalidateByPrefix(PRODUCTS_CACHE_PREFIX);
+      cache.del(`product:${id}`);
+
       return res.status(200).json({
         success: true,
         message: "Product updated successfully",
@@ -470,6 +522,9 @@ class ProductController {
           message: "Product not found",
         });
       }
+
+      invalidateByPrefix(PRODUCTS_CACHE_PREFIX);
+      cache.del(`product:${id}`);
 
       return res.status(200).json({
         success: true,

@@ -23,12 +23,21 @@ app.use(cors({
   origin: allowedOrigins,
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization"],
+  allowedHeaders: ["Content-Type", "Authorization", "If-None-Match"],
+  exposedHeaders: ["ETag", "Cache-Control"],
 }));
 app.use(cookieParser());
 app.use(express.urlencoded({ extended: true }));
 app.use(morgan("dev"));
-app.use("/upload", express.static(path.join(__dirname, "upload")));
+// Multer generates unique random filenames per upload, so long-lived immutable caching is safe.
+app.use(
+  "/upload",
+  express.static(path.join(__dirname, "upload"), {
+    maxAge: "30d",
+    immutable: true,
+    etag: true,
+  }),
+);
 
 app.use("/api/v1/auth", router);
 app.use("/api/v1/category", CategoryRouter);
@@ -42,6 +51,20 @@ app.get("/health", (req, res) => {
     message: "Backend is running",
   });
 });
+app.use((err, req, res, next) => {
+  if (err && (err.name === "MulterError" || err.code === "INVALID_FILE_TYPE")) {
+    const status = err.code === "LIMIT_FILE_SIZE" ? 413 : 400;
+    return res.status(status).json({
+      success: false,
+      message:
+        err.code === "LIMIT_FILE_SIZE"
+          ? "Image exceeds the 1 MB upload limit"
+          : err.message || "Invalid file upload",
+    });
+  }
+  return next(err);
+});
+
 app.use((req, res) => {
   return res.status(404).json({
     status: "error",

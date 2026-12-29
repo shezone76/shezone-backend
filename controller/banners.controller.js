@@ -2,6 +2,12 @@ const Banner = require("../models/banners.model");
 const sharp = require("sharp");
 const fs = require("fs/promises");
 const cache = require("../config/cache");
+const { sendCachedJson } = require("../utils/httpCache");
+
+const BANNERS_CACHE_KEY = "banners:all";
+const BANNERS_TTL_SECONDS = 300;
+const BANNERS_CACHE_CONTROL =
+  "public, max-age=60, s-maxage=300, stale-while-revalidate=600";
 
 const removeImage = async (image) => {
   if (!image) return;
@@ -108,25 +114,39 @@ class BannerController {
 
   async GetAll(req, res) {
     try {
-      const cachedBanners = cache.get("banners:all");
+      const cachedBanners = cache.get(BANNERS_CACHE_KEY);
 
       if (cachedBanners) {
-        return res.status(200).json({
-          success: true,
-          banners: cachedBanners,
-          cached: true,
-        });
+        return sendCachedJson(
+          req,
+          res,
+          {
+            success: true,
+            banners: cachedBanners,
+            cached: true,
+          },
+          { cacheControl: BANNERS_CACHE_CONTROL },
+        );
       }
 
-      const banners = await Banner.find().sort({ createdAt: -1 }).lean();
+      const banners = await Banner.find()
+        .select("desktopImage mobileImage link alt createdAt")
+        .sort({ createdAt: -1 })
+        .limit(10)
+        .lean();
 
-      cache.set("banners:all", banners);
+      cache.set(BANNERS_CACHE_KEY, banners, BANNERS_TTL_SECONDS);
 
-      return res.status(200).json({
-        success: true,
-        banners,
-        cached: false,
-      });
+      return sendCachedJson(
+        req,
+        res,
+        {
+          success: true,
+          banners,
+          cached: false,
+        },
+        { cacheControl: BANNERS_CACHE_CONTROL },
+      );
     } catch (error) {
       console.error("Get banners error:", error);
 
