@@ -1,3 +1,4 @@
+
 const mongoose = require("mongoose");
 require("dotenv").config();
 
@@ -5,13 +6,17 @@ const DB_URI = process.env.DB_URI;
 
 async function ConnectDB() {
   try {
-    await mongoose.connect(DB_URI);
-    console.log("DB Connected successfully");
-    await Product.createIndexes();
+    if (!DB_URI) {
+      throw new Error("DB_URI is missing in environment variables");
+    }
 
-    console.log("Product indexes created");
+    await mongoose.connect(DB_URI);
+
+    console.log("MongoDB connected successfully");
+
   } catch (err) {
-    console.error("DB connection failed:", err.message);
+    console.error("MongoDB connection failed:", err.message);
+    throw err;
   }
 }
 
