@@ -1,4 +1,5 @@
-const { mongoose } = require("mongoose");
+
+const mongoose = require("mongoose");
 
 const productSchema = new mongoose.Schema(
   {
@@ -45,17 +46,29 @@ const productSchema = new mongoose.Schema(
     discountPercentage: {
       type: Number,
       default: 0,
-      min: [0, "Discount cannot be less than 0%"],
-      max: [100, "Discount cannot exceed 100%"],
+      min: 0,
+      max: 100,
     },
-    
+
     stock: {
       type: Number,
-      required: [true, "Stock is required"],
+      required: true,
       default: 1,
+      min: 0,
     },
   },
-  { timestamps: true },
+  { timestamps: true }
 );
+
+// INDEXES
+
+// Category-wise latest products
+productSchema.index({ Category: 1, createdAt: -1 });
+
+// Latest products without category filter
+productSchema.index({ createdAt: -1 });
+
+// Price sorting and filtering
+productSchema.index({ price: 1 });
 
 module.exports = mongoose.model("Product", productSchema);

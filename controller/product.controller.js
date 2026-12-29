@@ -1,14 +1,32 @@
+
 const Product = require("../models/products.model");
+const mongoose = require("mongoose");
 const sharp = require("sharp");
-const fs = require("fs/promises");
+
+const ALLOWED_SIZES = ["S", "M", "L", "XL"];
+const MAX_IMAGES = 6;
+const MAX_IMAGE_SIZE = 1 * 1024 * 1024;
+const MAX_LIMIT = 50;
+
+// Prevent special regex characters from being interpreted as regex operators
+const escapeRegex = (value) =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 class ProductController {
+  // CREATE PRODUCT
   async Create(req, res) {
     try {
-      const { name, price, description, Category, discountPercentage, stock } =
-        req.body;
+      const {
+        name,
+        price,
+        description,
+        Category,
+        discountPercentage,
+        stock,
+      } = req.body;
 
       const files = req.files || [];
+
       if (files.length === 0) {
         return res.status(400).json({
           success: false,
@@ -16,13 +34,16 @@ class ProductController {
         });
       }
 
-      if (files.length > 6) {
+      if (files.length > MAX_IMAGES) {
         return res.status(400).json({
           success: false,
-          message: "You can upload a maximum of 6 images",
+          message: "Maximum 6 images are allowed",
         });
       }
+
+      // Validate sizes
       let parsedSizes;
+
       try {
         parsedSizes = Array.isArray(req.body.sizes)
           ? req.body.sizes
@@ -33,7 +54,6 @@ class ProductController {
           message: "Invalid sizes format",
         });
       }
-      const allowedSizes = ["S", "M", "L", "XL"];
 
       if (!Array.isArray(parsedSizes) || parsedSizes.length === 0) {
         return res.status(400).json({
@@ -41,28 +61,54 @@ class ProductController {
           message: "Please select at least one size",
         });
       }
-      parsedSizes = parsedSizes.map((size) =>
-        String(size).trim().toUpperCase(),
-      );
-      if (!parsedSizes.every((size) => allowedSizes.includes(size))) {
+
+      parsedSizes = [
+        ...new Set(
+          parsedSizes.map((size) =>
+            String(size).trim().toUpperCase()
+          )
+        ),
+      ];
+
+      if (!parsedSizes.every((size) => ALLOWED_SIZES.includes(size))) {
         return res.status(400).json({
           success: false,
           message: "Invalid product sizes",
         });
       }
-      parsedSizes = [...new Set(parsedSizes)];
-      const discount = Number(discountPercentage);
-      if (!Number.isFinite(discount) || discount < 0 || discount > 100) {
+
+      // Validate discount
+      const discount =
+        discountPercentage === undefined ||
+        discountPercentage === ""
+          ? 0
+          : Number(discountPercentage);
+
+      if (
+        !Number.isFinite(discount) ||
+        discount < 0 ||
+        discount > 100
+      ) {
         return res.status(400).json({
           success: false,
           message: "Discount must be between 0 and 100",
         });
       }
+
+      // Validate category
+      if (!mongoose.isValidObjectId(Category)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid category ID",
+        });
+      }
+
+      // Validate uploaded images
       for (const file of files) {
-        if (file.size > 1 * 1024 * 1024) {
+        if (file.size > MAX_IMAGE_SIZE) {
           return res.status(400).json({
             success: false,
-            message: `${file.originalname} exceeds the 1 MB limit`,
+            message: `${file.originalname} exceeds 1 MB`,
           });
         }
 
@@ -76,7 +122,7 @@ class ProductController {
           if (!allowedFormats.includes(metadata.format)) {
             return res.status(400).json({
               success: false,
-              message: `${file.originalname} is not a valid JPG, PNG, or WEBP image`,
+              message: `${file.originalname} is not a valid image`,
             });
           }
 
@@ -88,37 +134,37 @@ class ProductController {
           ) {
             return res.status(400).json({
               success: false,
-              message: `${file.originalname} has invalid or too-small dimensions`,
+              message: `${file.originalname} has invalid dimensions`,
             });
           }
 
+          // Decode image to verify that it is not corrupted
           await sharp(file.path, {
             limitInputPixels: 25_000_000,
           })
             .rotate()
             .toBuffer();
-        } catch (error) {
+        } catch {
           return res.status(400).json({
             success: false,
-            message: `${file.originalname} is corrupted or is not a valid image`,
+            message: `${file.originalname} is corrupted or invalid`,
           });
         }
       }
 
       const images = files.map((file) => file.path);
 
-      const product = new Product({
+      const product = await Product.create({
         name,
         price,
         description,
         sizes: parsedSizes,
         Category,
         images,
-        stock: stock || 1,
+        stock: stock === undefined || stock === "" ? 1 : stock,
         discountPercentage: discount,
       });
 
-      await product.save();
       await product.populate("Category");
 
       return res.status(201).json({
@@ -129,7 +175,8 @@ class ProductController {
     } catch (error) {
       console.error("Create product error:", error);
 
-      if (error.name === "ValidationError") {
+      if (error.name === "ValidationError" ||
+          error.name === "CastError") {
         return res.status(400).json({
           success: false,
           message: error.message,
@@ -138,73 +185,142 @@ class ProductController {
 
       return res.status(500).json({
         success: false,
-        message: "Something went wrong while creating the product",
+        message: "Something went wrong while creating product",
       });
     }
   }
 
+  // GET ALL PRODUCTS
   async GetAll(req, res) {
     try {
-      const { page = 1, limit = 12, search, Category } = req.query;
+      let {
+        page = 1,
+        limit = 12,
+        search,
+        Category,
+      } = req.query;
+
+      page = Number(page);
+      limit = Number(limit);
+
+      if (
+        !Number.isInteger(page) ||
+        !Number.isInteger(limit) ||
+        page < 1 ||
+        limit < 1
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid pagination values",
+        });
+      }
+
+      // Prevent clients from requesting too many products
+      limit = Math.min(limit, MAX_LIMIT);
 
       const filter = {};
 
       if (Category) {
+        if (!mongoose.isValidObjectId(Category)) {
+          return res.status(400).json({
+            success: false,
+            message: "Invalid category ID",
+          });
+        }
+
         filter.Category = Category;
       }
 
-      if (search) {
-        filter.name = { $regex: search, $options: "i" };
+      if (search && search.trim()) {
+        const safeSearch = escapeRegex(search.trim().slice(0, 100));
+
+        filter.name = {
+          $regex: safeSearch,
+          $options: "i",
+        };
       }
 
-      const total = await Product.countDocuments(filter);
+      const skip = (page - 1) * limit;
 
-      const products = await Product.find(filter)
-        .populate("Category")
-        .sort({ createdAt: -1 })
-        .skip((Number(page) - 1) * Number(limit))
-        .limit(Number(limit));
+      // Execute both queries in parallel
+      const [total, products] = await Promise.all([
+        Product.countDocuments(filter),
+
+        Product.find(filter)
+          .populate("Category")
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+      ]);
 
       return res.status(200).json({
-        message: "Successful",
+        success: true,
+        message: "Products fetched successfully",
         products,
         total,
-        totalPages: Math.ceil(total / Number(limit)),
-        hasMore: Number(page) * Number(limit) < total,
+        currentPage: page,
+        totalPages: Math.ceil(total / limit),
+        hasMore: page * limit < total,
       });
     } catch (error) {
-      console.log(error.message);
+      console.error("GetAll products error:", error);
 
       return res.status(500).json({
+        success: false,
         message: "Failed to get products",
       });
     }
   }
 
+  // GET PRODUCT BY ID
   async GetById(req, res) {
     try {
       const { id } = req.params;
-      if (!require("mongoose").isValidObjectId(id)) {
+
+      if (!mongoose.isValidObjectId(id)) {
         return res.status(400).json({
           success: false,
           message: "Invalid product ID",
         });
       }
-      const foundproduct = await Product.findById(id).populate("Category");
-      if (!foundproduct) {
-        return res.status(400).json({ message: "failed to get product" });
+
+      const product = await Product.findById(id)
+        .populate("Category")
+        .lean();
+
+      if (!product) {
+        return res.status(404).json({
+          success: false,
+          message: "Product not found",
+        });
       }
 
-      return res.status(200).json(foundproduct);
-    } catch (err) {
-      console.error(err);
-      return res.status(500).json({ message: "Internal Server Error" });
+      return res.status(200).json({
+        success: true,
+        product,
+      });
+    } catch (error) {
+      console.error("GetById error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: "Internal Server Error",
+      });
     }
   }
 
+  // EDIT PRODUCT
   async Edit(req, res) {
     try {
       const { id } = req.params;
+
+      if (!mongoose.isValidObjectId(id)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid product ID",
+        });
+      }
 
       const {
         name,
@@ -212,29 +328,80 @@ class ProductController {
         description,
         sizes,
         Category,
-        discountPercentage = 0,
-        stock = 1,
+        discountPercentage,
+        stock,
       } = req.body;
-      if (!require("mongoose").isValidObjectId(id)) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid product ID",
-        });
-      }
 
       const updateData = {};
 
       if (name !== undefined) updateData.name = name;
       if (price !== undefined) updateData.price = price;
-      if (description !== undefined) updateData.description = description;
-      if (sizes !== undefined) updateData.sizes = sizes;
-      if (Category !== undefined) updateData.Category = Category;
-      if (stock !== undefined) updateData.stock = stock;
+      if (description !== undefined) {
+        updateData.description = description;
+      }
+
+      if (sizes !== undefined) {
+        let parsedSizes;
+
+        try {
+          parsedSizes = Array.isArray(sizes)
+            ? sizes
+            : JSON.parse(sizes);
+        } catch {
+          return res.status(400).json({
+            success: false,
+            message: "Invalid sizes format",
+          });
+        }
+
+        if (!Array.isArray(parsedSizes) || parsedSizes.length === 0) {
+          return res.status(400).json({
+            success: false,
+            message: "Please select at least one size",
+          });
+        }
+
+        parsedSizes = [
+          ...new Set(
+            parsedSizes.map((size) =>
+              String(size).trim().toUpperCase()
+            )
+          ),
+        ];
+
+        if (!parsedSizes.every((size) => ALLOWED_SIZES.includes(size))) {
+          return res.status(400).json({
+            success: false,
+            message: "Invalid product sizes",
+          });
+        }
+
+        updateData.sizes = parsedSizes;
+      }
+
+      if (Category !== undefined) {
+        if (!mongoose.isValidObjectId(Category)) {
+          return res.status(400).json({
+            success: false,
+            message: "Invalid category ID",
+          });
+        }
+
+        updateData.Category = Category;
+      }
+
+      if (stock !== undefined) {
+        updateData.stock = stock;
+      }
 
       if (discountPercentage !== undefined) {
         const discount = Number(discountPercentage);
 
-        if (!Number.isFinite(discount) || discount < 0 || discount > 100) {
+        if (
+          !Number.isFinite(discount) ||
+          discount < 0 ||
+          discount > 100
+        ) {
           return res.status(400).json({
             success: false,
             message: "Discount must be between 0 and 100",
@@ -250,7 +417,7 @@ class ProductController {
         {
           new: true,
           runValidators: true,
-        },
+        }
       ).populate("Category");
 
       if (!updatedProduct) {
@@ -268,25 +435,34 @@ class ProductController {
     } catch (error) {
       console.error("Edit product error:", error);
 
+      if (error.name === "ValidationError" ||
+          error.name === "CastError") {
+        return res.status(400).json({
+          success: false,
+          message: error.message,
+        });
+      }
+
       return res.status(500).json({
         success: false,
-        message: error.message,
+        message: "Failed to update product",
       });
     }
   }
 
+  // DELETE PRODUCT
   async Delete(req, res) {
     try {
       const { id } = req.params;
 
-      if (!require("mongoose").isValidObjectId(id)) {
+      if (!mongoose.isValidObjectId(id)) {
         return res.status(400).json({
           success: false,
           message: "Invalid product ID",
         });
       }
 
-      const product = await Product.findById(id);
+      const product = await Product.findByIdAndDelete(id);
 
       if (!product) {
         return res.status(404).json({
@@ -294,8 +470,6 @@ class ProductController {
           message: "Product not found",
         });
       }
-
-      await product.deleteOne();
 
       return res.status(200).json({
         success: true,
