@@ -14,14 +14,17 @@ const ProductRouter = require("./routes/product.routes");
 
 const app = express();
 app.use(express.json());
-app.use(
-  cors({
-    origin: process.env.CLIENT_URL.split(",").map((url) => url.trim()),
-    credentials: true,
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
-  }),
-);
+const allowedOrigins = (process.env.CLIENT_URL || "")
+  .split(",")
+  .map(url => url.trim())
+  .filter(Boolean);
+
+app.use(cors({
+  origin: allowedOrigins,
+  credentials: true,
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+}));
 app.use(cookieParser());
 app.use(express.urlencoded({ extended: true }));
 app.use(morgan("dev"));
